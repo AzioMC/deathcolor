@@ -12,18 +12,19 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Removes every block around a player that is NOT the chosen color (top layer first, so it caves in),
- * waits a bit, then puts everything back from the bottom up.
- * Blocks that must never go (bedrock, barriers, chests and other block entities) are left alone.
+ * Same collapse as the DeathLetter mod: the area around the player is scanned, then the blocks that are not allowed
+ * to stay disappear from the top layer down (spread evenly over about 2.5 seconds), and after 10 seconds everything
+ * is put back from the bottom up. Only the rule for what stays is different: here it is the chosen color.
+ * Bedrock, barriers and blocks with inventories (chests, ...) are never removed.
  */
 public final class ColorCollapse {
-	private static final int AREA_SIZE = 64;
-	private static final int LAYERS_PER_TICK = 8;
-	private static final int RESTORE_BLOCKS_PER_TICK = 4096;
-	private static final int RESTORE_DELAY_TICKS = 300;
-	/** send to clients, but don't cause neighbour updates */
-	private static final int FLAGS = 2 | 16;
-	private static final List<Effect> EFFECTS = new ArrayList<>();
+	private static final int AREA_SIZE = 50;
+	private static final int TARGET_COLLAPSE_TICKS = 50;
+	private static final int RESTORE_BLOCKS_PER_TICK = 1024;
+	private static final int RESTORE_DELAY = 200;
+	private static final int COLLAPSE_UPDATE_FLAGS = 2;
+	private static final int RESTORE_UPDATE_FLAGS = 3;
+	private static final List<TerrainEffect> EFFECTS = new ArrayList<>();
 
 	public static boolean isBusy() {
 		return !EFFECTS.isEmpty();
@@ -37,101 +38,122 @@ public final class ColorCollapse {
 		BlockPos center = player.blockPosition();
 		int startX = center.getX() - AREA_SIZE / 2;
 		int startZ = center.getZ() - AREA_SIZE / 2;
-		for (Effect e : EFFECTS) {
-			if (e.level == level && e.startX == startX && e.startZ == startZ) {
+		for (TerrainEffect effect : EFFECTS) {
+			if (effect.level == level && effect.startX == startX && effect.startZ == startZ) {
 				return;
 			}
 		}
-		EFFECTS.add(new Effect(level, startX, startZ, keep));
+		EFFECTS.add(new TerrainEffect(level, center, keep));
+	}
+
+	private static void removeBlockDirectly(ServerLevel level, BlockPos pos) {
+		level.setBlock(pos, Blocks.AIR.defaultBlockState(), COLLAPSE_UPDATE_FLAGS);
 	}
 
 	public static void tick() {
-		EFFECTS.removeIf(Effect::tick);
+		EFFECTS.removeIf(effect -> {
+			if (effect.phase == 0) {
+				int processed = 0;
+				int blocksPerTick = effect.getBlocksPerTick();
+				while (processed < blocksPerTick && effect.currentY >= effect.minY) {
+					List<SavedBlock> layer = effect.layers.get(effect.currentY);
+					if (layer != null && effect.blockIndex < layer.size()) {
+						SavedBlock saved = layer.get(effect.blockIndex);
+						removeBlockDirectly(effect.level, saved.pos);
+						effect.blockIndex++;
+						processed++;
+					} else {
+						effect.currentY--;
+						effect.blockIndex = 0;
+					}
+				}
+				if (effect.currentY < effect.minY) {
+					effect.phase = 1;
+					effect.restoreTimer = RESTORE_DELAY;
+				}
+				return false;
+			} else if (effect.phase == 1) {
+				effect.restoreTimer--;
+				if (effect.restoreTimer <= 0) {
+					effect.phase = 2;
+					effect.currentY = effect.minY;
+					effect.blockIndex = 0;
+				}
+				return false;
+			} else {
+				int processed = 0;
+				while (processed < RESTORE_BLOCKS_PER_TICK && effect.currentY < effect.maxY) {
+					List<SavedBlock> layer = effect.layers.get(effect.currentY);
+					if (layer != null && effect.blockIndex < layer.size()) {
+						SavedBlock saved = layer.get(effect.blockIndex);
+						effect.level.setBlock(saved.pos, saved.state, RESTORE_UPDATE_FLAGS);
+						effect.blockIndex++;
+						processed++;
+					} else {
+						effect.currentY++;
+						effect.blockIndex = 0;
+					}
+				}
+				return effect.currentY >= effect.maxY;
+			}
+		});
 	}
 
-	private record Saved(BlockPos pos, BlockState state) {}
+	private static class SavedBlock {
+		final BlockPos pos;
+		final BlockState state;
 
-	private static final class Effect {
+		SavedBlock(BlockPos pos, BlockState state) {
+			this.pos = pos;
+			this.state = state;
+		}
+	}
+
+	private static class TerrainEffect {
 		final ServerLevel level;
-		final int startX;
-		final int startZ;
+		final Map<Integer, List<SavedBlock>> layers = new HashMap<>();
 		final int minY;
 		final int maxY;
-		final int keepId;
-		final Map<Integer, List<Saved>> layers = new HashMap<>();
-		int scanY;
+		final int startX;
+		final int startZ;
+		int currentY;
+		int blockIndex = 0;
 		int phase = 0;
-		int timer = RESTORE_DELAY_TICKS;
-		int restoreY;
-		int restoreIndex = 0;
+		int restoreTimer = 0;
+		int totalBlocks = 0;
 
-		Effect(ServerLevel level, int startX, int startZ, DyeColor keep) {
+		TerrainEffect(ServerLevel level, BlockPos center, DyeColor keep) {
 			this.level = level;
-			this.startX = startX;
-			this.startZ = startZ;
+			this.startX = center.getX() - AREA_SIZE / 2;
+			this.startZ = center.getZ() - AREA_SIZE / 2;
 			this.minY = level.getMinY();
 			this.maxY = level.getMaxY();
-			this.keepId = keep.getId();
-			this.scanY = this.maxY - 1;
+			int keepId = keep.getId();
+			for (int y = minY; y < maxY; y++) {
+				List<SavedBlock> layer = new ArrayList<>();
+				for (int x = startX; x < startX + AREA_SIZE; x++) {
+					for (int z = startZ; z < startZ + AREA_SIZE; z++) {
+						BlockPos pos = new BlockPos(x, y, z);
+						BlockState state = level.getBlockState(pos);
+						if (state.isAir()) {
+							continue;
+						}
+						int color = ColorUtil.classify(state, level, pos);
+						if (color >= 0 && color != keepId) {
+							layer.add(new SavedBlock(pos.immutable(), state));
+							totalBlocks++;
+						}
+					}
+				}
+				if (!layer.isEmpty()) {
+					layers.put(y, layer);
+				}
+			}
+			this.currentY = maxY - 1;
 		}
 
-		/** @return true when this effect is completely finished */
-		boolean tick() {
-			if (this.phase == 0) {
-				for (int i = 0; i < LAYERS_PER_TICK && this.scanY >= this.minY; i++) {
-					this.collapseLayer(this.scanY--);
-				}
-				if (this.scanY < this.minY) {
-					this.phase = 1;
-				}
-				return false;
-			}
-			if (this.phase == 1) {
-				if (--this.timer <= 0) {
-					this.phase = 2;
-					this.restoreY = this.minY;
-				}
-				return false;
-			}
-			int done = 0;
-			while (done < RESTORE_BLOCKS_PER_TICK && this.restoreY < this.maxY) {
-				List<Saved> layer = this.layers.get(this.restoreY);
-				if (layer != null && this.restoreIndex < layer.size()) {
-					Saved saved = layer.get(this.restoreIndex++);
-					this.level.setBlock(saved.pos(), saved.state(), FLAGS);
-					done++;
-				} else {
-					this.restoreY++;
-					this.restoreIndex = 0;
-				}
-			}
-			return this.restoreY >= this.maxY;
-		}
-
-		private void collapseLayer(int y) {
-			BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-			List<Saved> removed = null;
-			for (int x = this.startX; x < this.startX + AREA_SIZE; x++) {
-				for (int z = this.startZ; z < this.startZ + AREA_SIZE; z++) {
-					pos.set(x, y, z);
-					BlockState state = this.level.getBlockState(pos);
-					if (state.isAir()) {
-						continue;
-					}
-					int color = ColorUtil.classify(state, this.level, pos);
-					if (color < 0 || color == this.keepId) {
-						continue;
-					}
-					if (removed == null) {
-						removed = new ArrayList<>();
-					}
-					removed.add(new Saved(pos.immutable(), state));
-					this.level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
-				}
-			}
-			if (removed != null) {
-				this.layers.put(y, removed);
-			}
+		int getBlocksPerTick() {
+			return totalBlocks <= 0 ? 1 : Math.max(1, (int) Math.ceil(totalBlocks / (double) TARGET_COLLAPSE_TICKS));
 		}
 	}
 
