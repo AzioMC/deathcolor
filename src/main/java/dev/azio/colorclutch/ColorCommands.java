@@ -1,6 +1,7 @@
 package dev.azio.colorclutch;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +16,7 @@ import net.minecraft.world.item.DyeColor;
  * /colorclutch start            - random color
  * /colorclutch start light_blue - the color you choose
  * /colorclutch stop             - cancel the current countdown
+ * /colorclutch radius <blocks> - size of the round pit (default 25)
  * /colorclutch auto on|off      - a new round every 2 minutes (off by default)
  */
 public final class ColorCommands {
@@ -47,6 +49,16 @@ public final class ColorCommands {
 					ctx.getSource().sendSuccess(() -> Component.literal("Color Clutch round cancelled."), true);
 					return 1;
 				}))
+				.then(Commands.literal("radius")
+						.executes(ctx -> {
+							ctx.getSource().sendSuccess(() -> Component.literal("The pit radius is " + ColorCollapse.getRadius() + " blocks."), false);
+							return 1;
+						})
+						.then(Commands.argument("blocks", IntegerArgumentType.integer(3, 150)).executes(ctx -> {
+							ColorCollapse.setRadius(IntegerArgumentType.getInteger(ctx, "blocks"));
+							ctx.getSource().sendSuccess(() -> Component.literal("The pit radius is now " + ColorCollapse.getRadius() + " blocks."), true);
+							return 1;
+						})))
 				.then(Commands.literal("auto")
 						.then(Commands.literal("on").executes(ctx -> {
 							ColorRound.setAutoStart(true);

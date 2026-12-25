@@ -12,19 +12,28 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Same collapse as the DeathLetter mod: the area around the player is scanned, then the blocks that are not allowed
+ * Same collapse as the DeathLetter mod: the circle around the player is scanned, then the blocks that are not allowed
  * to stay disappear from the top layer down (spread evenly over about 2.5 seconds), and after 10 seconds everything
  * is put back from the bottom up. Only the rule for what stays is different: here it is the chosen color.
  * Bedrock, barriers and blocks with inventories (chests, ...) are never removed.
  */
 public final class ColorCollapse {
-	private static final int AREA_SIZE = 50;
+	/** radius of the round pit, in blocks (change with /colorclutch radius <number>) */
+	private static int radius = 25;
 	private static final int TARGET_COLLAPSE_TICKS = 50;
 	private static final int RESTORE_BLOCKS_PER_TICK = 1024;
 	private static final int RESTORE_DELAY = 200;
 	private static final int COLLAPSE_UPDATE_FLAGS = 2;
 	private static final int RESTORE_UPDATE_FLAGS = 3;
 	private static final List<TerrainEffect> EFFECTS = new ArrayList<>();
+
+	public static int getRadius() {
+		return radius;
+	}
+
+	public static void setRadius(int value) {
+		radius = Math.max(3, Math.min(150, value));
+	}
 
 	public static boolean isBusy() {
 		return !EFFECTS.isEmpty();
@@ -36,10 +45,8 @@ public final class ColorCollapse {
 		}
 		ServerLevel level = (ServerLevel) player.level();
 		BlockPos center = player.blockPosition();
-		int startX = center.getX() - AREA_SIZE / 2;
-		int startZ = center.getZ() - AREA_SIZE / 2;
 		for (TerrainEffect effect : EFFECTS) {
-			if (effect.level == level && effect.startX == startX && effect.startZ == startZ) {
+			if (effect.level == level && effect.centerX == center.getX() && effect.centerZ == center.getZ()) {
 				return;
 			}
 		}
@@ -114,8 +121,8 @@ public final class ColorCollapse {
 		final Map<Integer, List<SavedBlock>> layers = new HashMap<>();
 		final int minY;
 		final int maxY;
-		final int startX;
-		final int startZ;
+		final int centerX;
+		final int centerZ;
 		int currentY;
 		int blockIndex = 0;
 		int phase = 0;
@@ -124,15 +131,22 @@ public final class ColorCollapse {
 
 		TerrainEffect(ServerLevel level, BlockPos center, DyeColor keep) {
 			this.level = level;
-			this.startX = center.getX() - AREA_SIZE / 2;
-			this.startZ = center.getZ() - AREA_SIZE / 2;
+			this.centerX = center.getX();
+			this.centerZ = center.getZ();
 			this.minY = level.getMinY();
 			this.maxY = level.getMaxY();
 			int keepId = keep.getId();
+			int r = radius;
+			long rSquared = (long) r * r;
 			for (int y = minY; y < maxY; y++) {
 				List<SavedBlock> layer = new ArrayList<>();
-				for (int x = startX; x < startX + AREA_SIZE; x++) {
-					for (int z = startZ; z < startZ + AREA_SIZE; z++) {
+				for (int x = centerX - r; x <= centerX + r; x++) {
+					for (int z = centerZ - r; z <= centerZ + r; z++) {
+						long dx = x - centerX;
+						long dz = z - centerZ;
+						if (dx * dx + dz * dz > rSquared) {
+							continue; // outside the circle
+						}
 						BlockPos pos = new BlockPos(x, y, z);
 						BlockState state = level.getBlockState(pos);
 						if (state.isAir()) {
