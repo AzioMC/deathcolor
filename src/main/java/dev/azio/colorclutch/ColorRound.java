@@ -103,30 +103,17 @@ public final class ColorRound {
 				phase = 1;
 				ticks = 0;
 				for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-					title(player, ColorUtil.coloredName(current), Component.literal("You have 10s").withStyle(ChatFormatting.WHITE), 0, CLUTCH_TICKS, 10);
+					title(player, ColorUtil.coloredName(current), Component.literal("You have 10s").withStyle(ChatFormatting.WHITE), 0, 40, 0);
 					ServerLevel level = (ServerLevel) player.level();
 					level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1.0F, 1.0F);
 				}
 			}
 		} else if (phase == 1) {
-			if (ticks % 20 == 0 && ticks < CLUTCH_TICKS) {
-				int secondsLeft = (CLUTCH_TICKS - ticks) / 20;
-				for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-					Component bar = Component.literal("Stand on a ").withStyle(ChatFormatting.WHITE)
-							.append(ColorUtil.coloredName(current))
-							.append(Component.literal(" block - " + secondsLeft + "s").withStyle(ChatFormatting.WHITE));
-					player.displayClientMessage(bar, true);
-					if (secondsLeft <= 3) {
-						ServerLevel level = (ServerLevel) player.level();
-						level.playSound(null, player.blockPosition(), SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.MASTER, 1.0F, 2.0F);
-					}
-				}
-			}
 			if (ticks >= CLUTCH_TICKS) {
 				phase = 2;
 				ticks = 0;
 				for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-					title(player, Component.literal("Time's up!").withStyle(ChatFormatting.RED), Component.empty(), 0, 30, 10);
+					title(player, Component.literal("Gone!").withStyle(ChatFormatting.WHITE), Component.empty(), 0, 40, 0);
 					ColorCollapse.execute(player, current);
 				}
 			}
