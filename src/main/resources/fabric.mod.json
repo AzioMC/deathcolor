@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "colorclutch",
+	"version": "${version}",
+	"name": "Color Clutch",
+	"description": "A color is picked. You have 10 seconds to stand on a block of that color, then everything that isn't that color collapses. Clutch or fall.",
+	"authors": ["Azio", "Structure based on the DeathLetter mod by KooBrs (CC BY 4.0)"],
+	"license": "CC-BY-4.0",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["dev.azio.colorclutch.ColorClutchMod"]
+	},
+	"depends": {
+		"fabricloader": ">=0.17.0",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
